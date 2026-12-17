@@ -1,0 +1,18 @@
+[package]
+name = "alterion-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Model Context Protocol bridge between an AI assistant and a running Alterion application"
+
+# One bridge for every Alterion application: `alterion-mcp project`,
+# `alterion-mcp sheets` and so on pick which one it talks to.
+[[bin]]
+name = "alterion-mcp"
+path = "src/main.rs"
+
+[dependencies]
+alterion-mcp-base = { path = "../alterion-mcp-base" }
+serde_json.workspace = true
+rmcp = { version = "3.14", default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }

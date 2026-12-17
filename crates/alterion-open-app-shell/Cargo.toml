@@ -1,0 +1,46 @@
+[package]
+name = "alterion-open-app-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The shared base of the Alterion office applications: window chrome, theme, controls, ribbon and backstage frames, account, updates, handoff and the launcher"
+
+# The folder and the repository are `alterion-open-app-shell`; the code says
+# `alterion_shell::theme`, which reads better at every use.
+[lib]
+name = "alterion_shell"
+
+[features]
+default = ["cloud", "print"]
+# The Alterion account: device keys, OAuth sign in, the token store.
+cloud = ["dep:serde", "dep:serde_json"]
+# Live collaboration. The client modules move here from Open Docs in Phase 0
+# step 0.4; today the feature carries what the shell already has for it.
+collab = ["cloud"]
+# Printer discovery and spooling.
+print = []
+# The local endpoint an AI assistant reaches through `alterion-mcp`.
+mcp = ["dep:alterion-mcp-base"]
+
+[dependencies]
+alterion-mcp-base = { path = "../alterion-mcp-base", optional = true }
+alterion-fonts = { path = "../alterion-fonts" }
+chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1.1"
+gpui = "0.3.0"
+# `wayland` and `x11` are off by default, and without either one gpui
+# quietly falls back to its headless backend: the process runs and no window
+# ever appears.
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+log = "0.4"
+parley = "0.10"
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = "0.11.0"
+unicode-segmentation = "1.13"
+ureq = { version = "3.4.0", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+# The test window and `debug_bounds`, for the layout tests of the floating
+# layers (a modal's scrim has to cover the window wherever it is mounted).
+gpui = { version = "0.3.0", features = ["test-support"] }

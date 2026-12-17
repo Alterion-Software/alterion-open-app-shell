@@ -1,0 +1,18 @@
+[package]
+name = "alterion-fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fonts a document names and this machine lacks: which may be downloaded, from where, under what licence, and installing them for the current user. No gpui."
+
+[features]
+default = ["net"]
+# The download itself. Without it the crate is the catalogue, the font check
+# and the installer, which is all a renderer on a server needs.
+net = ["dep:ureq"]
+
+[dependencies]
+# Reading a downloaded file as a font before it is written anywhere. The
+# version the Alterion applications already have in their trees.
+skrifa = "0.42"
+ureq = { version = "3.4.0", default-features = false, features = ["rustls"], optional = true }

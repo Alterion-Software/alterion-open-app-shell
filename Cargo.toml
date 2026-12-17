@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/alterion-open-app-shell",
+    "crates/alterion-procname",
+    "crates/alterion-mcp-base",
+    "crates/alterion-mcp",
+    "crates/alterion-video",
+    "crates/alterion-fonts",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# gpui 0.3.0 on crates.io needs nightly (`str::trim_prefix` in gpui-macros and
+# the Linux backend, `mem::DropGuard` in gpui). These vendored copies are the
+# one patched gpui every Alterion application builds against: each app's own
+# `[patch.crates-io]` points here, so a fix to gpui is made once.
+[patch.crates-io]
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui = { path = "vendor/gpui" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.dev]
+opt-level = 0
+debug = 1

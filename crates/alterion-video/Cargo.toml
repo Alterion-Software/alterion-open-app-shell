@@ -1,0 +1,16 @@
+[package]
+name = "alterion-video"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Video playback for gpui: decode, A/V sync, a paintable element and a control bar"
+
+[dependencies]
+gpui = "0.3.0"
+ffmpeg-the-third = { version = "6.0.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
+cpal = "0.18"
+image = { version = "0.25", default-features = false }
+libc = "0.2"
+
+[dev-dependencies]
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
