@@ -313,6 +313,35 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
+    /// A session whoever embeds the application signed in for it: a page
+    /// hosting the browser build, with an access token from its own sign in.
+    ///
+    /// It carries no refresh token, so it is never renewed here and never
+    /// written down. When the token runs out the next call says the session
+    /// has ended, and the host hands in a fresh one. The picture is checked
+    /// as one from the provider would be.
+    pub fn from_host(
+        issuer: &str,
+        client_id: &str,
+        access_token: String,
+        expires_in_seconds: i64,
+        mut account: Account,
+    ) -> Session {
+        account.picture = account
+            .picture
+            .map(|url| url.trim().to_string())
+            .filter(|url| oauth::transport_is_safe(url));
+        Session {
+            issuer: issuer.to_string(),
+            client_id: client_id.to_string(),
+            endpoints: None,
+            access_token,
+            refresh_token: String::new(),
+            expires_at: tokens::expires_at(Utc::now(), expires_in_seconds),
+            account,
+        }
+    }
+
     /// Who this is.
     pub fn account(&self) -> &Account {
         &self.account
