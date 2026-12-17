@@ -428,7 +428,7 @@ pub fn to_hex(bytes: &[u8]) -> String {
 }
 
 /// The other direction. Only the stores that keep hex need it.
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", windows, target_family = "wasm", test))]
 fn from_hex(text: &str) -> Option<Vec<u8>> {
     let text = text.trim();
     if text.is_empty() || !text.len().is_multiple_of(2) {
@@ -949,9 +949,65 @@ fn platform_store() -> Box<dyn TokenStore> {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(any(unix, windows, target_family = "wasm")))]
 fn platform_store() -> Box<dyn TokenStore> {
     Box::new(MemoryStore::new())
+}
+
+/// The browser build keeps the sealed session in this tab's session storage.
+///
+/// So a reload keeps the person signed in, and closing the tab signs them
+/// out. Not local storage or IndexedDB, for two reasons. Every tab of the
+/// origin shares those, and two tabs renewing from one stored refresh token
+/// is the second use the server treats as theft, revoking the account's
+/// sessions; session storage is per tab, so each tab has its own. And a
+/// token that outlives the tab is one more thing script injected into the
+/// page could take later: kept per tab, the window for that is the tab's
+/// life. It is sealed as everywhere else, which in a browser keeps it from
+/// being read off the disk by something outside the browser, not from
+/// script running in the page.
+#[cfg(target_family = "wasm")]
+fn platform_store() -> Box<dyn TokenStore> {
+    Box::new(TabStore)
+}
+
+#[cfg(target_family = "wasm")]
+struct TabStore;
+
+#[cfg(target_family = "wasm")]
+impl TabStore {
+    const KEY: &'static str = "alterion/session";
+
+    fn storage() -> Result<web_sys::Storage, StoreError> {
+        web_sys::window()
+            .and_then(|window| window.session_storage().ok().flatten())
+            .ok_or_else(|| StoreError::NotWritten("this browser tab has no session storage".into()))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl TokenStore for TabStore {
+    fn save(&self, blob: &[u8]) -> Result<(), StoreError> {
+        Self::storage()?
+            .set_item(Self::KEY, &to_hex(blob))
+            .map_err(|_| StoreError::NotWritten("the tab's session storage is full or refused".into()))
+    }
+
+    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        let Ok(storage) = Self::storage() else { return Ok(None) };
+        Ok(storage.get_item(Self::KEY).ok().flatten().and_then(|hex| from_hex(&hex)))
+    }
+
+    fn clear(&self) -> Result<(), StoreError> {
+        if let Ok(storage) = Self::storage() {
+            let _ = storage.remove_item(Self::KEY);
+        }
+        Ok(())
+    }
+
+    fn describe(&self) -> &'static str {
+        "this browser tab, until it is closed"
+    }
 }
 
 /// The store the application is using.

@@ -379,6 +379,66 @@ impl Session {
         Ok(&self.access_token)
     }
 
+    /// [`Session::access_token`], without holding the caller still.
+    ///
+    /// On the desktop it is the same call, on the worker thread it already
+    /// runs on. In the browser the renewal goes through fetch.
+    pub async fn access_token_async(&mut self) -> Result<String, SignInError> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.access_token().map(str::to_string)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if tokens::needs_refresh(Utc::now(), self.expires_at) {
+                crate::applog::applog!(
+                    "session: the access token expires {}, renewing before it is used",
+                    self.expires_at.to_rfc3339()
+                );
+                if self.refresh_token.is_empty() {
+                    return Err(SignInError::SessionEnded);
+                }
+                let endpoints = self.resolve_endpoints_async().await?;
+                let fresh = oauth::waiting::refresh(&endpoints, &self.client_id, &self.refresh_token)
+                    .await
+                    .inspect_err(|why| crate::applog::applog!("session: the renewal was refused: {why}"))?;
+                self.take(fresh);
+                if tokens::save_session(&self.stored()).is_err() {
+                    let _ = tokens::clear_session();
+                }
+            }
+            Ok(self.access_token.clone())
+        }
+    }
+
+    /// [`Session::refresh_account`], without holding the caller still.
+    pub async fn refresh_account_async(&mut self) -> Result<Account, SignInError> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.refresh_account()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let token = self.access_token_async().await?;
+            let endpoints = self.resolve_endpoints_async().await?;
+            let claims = oauth::waiting::userinfo(&endpoints, &token).await?;
+            let account = account_from(&claims);
+            self.account = account.clone();
+            let _ = tokens::save_session(&self.stored());
+            Ok(account)
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    async fn resolve_endpoints_async(&mut self) -> Result<Endpoints, SignInError> {
+        if let Some(endpoints) = &self.endpoints {
+            return Ok(endpoints.clone());
+        }
+        let endpoints = oauth::waiting::discover(&self.issuer).await?;
+        self.endpoints = Some(endpoints.clone());
+        Ok(endpoints)
+    }
+
     /// Trade the refresh token for a fresh pair.
     fn renew(&mut self) -> Result<(), SignInError> {
         if self.refresh_token.is_empty() {
@@ -696,6 +756,40 @@ pub fn sign_out(session: &Session) -> Result<(), SignInError> {
     crate::applog::applog!("sign out: the stored session is being cleared");
     let _ = tokens::clear_session();
     outcome
+}
+
+/// [`sign_out`], without holding the caller still.
+pub async fn sign_out_async(session: Session) -> Result<(), SignInError> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        sign_out(&session)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        crate::applog::applog!("sign out: asked for, the tokens will be revoked and forgotten");
+        let endpoints = match &session.endpoints {
+            Some(endpoints) => Some(endpoints.clone()),
+            None => oauth::waiting::discover(&session.issuer).await.ok(),
+        };
+        let mut outcome = Ok(());
+        match endpoints {
+            Some(endpoints) => {
+                for token in [&session.refresh_token, &session.access_token] {
+                    if token.is_empty() {
+                        continue;
+                    }
+                    if let Err(error) = oauth::waiting::revoke(&endpoints, token).await {
+                        outcome = Err(error);
+                    }
+                }
+            }
+            None => {
+                outcome = Err(SignInError::NotRevoked("the server address could not be read".into()));
+            }
+        }
+        let _ = tokens::clear_session();
+        outcome
+    }
 }
 
 /// Pick up where the last run left off.

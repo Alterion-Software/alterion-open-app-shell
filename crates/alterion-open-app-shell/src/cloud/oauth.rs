@@ -1207,8 +1207,16 @@ pub mod waiting {
         .iter()
         .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect();
+        post_form(&endpoints.token, fields, SignInError::CodeRefused).await
+    }
 
-        let mut request = ureq::post(&endpoints.token);
+    /// The blocking `post_form`, through fetch.
+    async fn post_form(
+        url: &str,
+        fields: Vec<(String, String)>,
+        refused: SignInError,
+    ) -> Result<Tokens, SignInError> {
+        let mut request = ureq::post(url);
         if let Some(fingerprint) = fingerprint() {
             request = request.header(FINGERPRINT_HEADER, fingerprint);
         }
@@ -1226,7 +1234,7 @@ pub mod waiting {
             .read_to_string()
             .map_err(|_| SignInError::NoTokens("the reply did not finish arriving".into()))?;
         if status == 400 || status == 401 {
-            return Err(SignInError::CodeRefused);
+            return Err(refused);
         }
         if !(200..300).contains(&status) {
             return Err(SignInError::NoTokens(format!("the server answered with status {status}")));
@@ -1237,6 +1245,34 @@ pub mod waiting {
             return Err(SignInError::NoTokens("the server sent an empty token".into()));
         }
         Ok(tokens)
+    }
+
+    pub async fn refresh(endpoints: &Endpoints, client_id: &str, refresh_token: &str) -> Result<Tokens, SignInError> {
+        let fields = vec![
+            ("grant_type".to_string(), "refresh_token".to_string()),
+            ("refresh_token".to_string(), refresh_token.to_string()),
+            ("client_id".to_string(), client_id.to_string()),
+        ];
+        post_form(&endpoints.token, fields, SignInError::SessionEnded).await
+    }
+
+    pub async fn revoke(endpoints: &Endpoints, token: &str) -> Result<(), SignInError> {
+        let Some(url) = &endpoints.revoke else {
+            return Ok(());
+        };
+        let mut request = ureq::post(url);
+        if let Some(fingerprint) = fingerprint() {
+            request = request.header(FINGERPRINT_HEADER, fingerprint);
+        }
+        request
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(REQUEST_TIMEOUT_SECONDS)))
+            .build()
+            .send_form_async(vec![("token".to_string(), token.to_string())])
+            .await
+            .map(|_| ())
+            .map_err(|error| SignInError::NotRevoked(crate::net::describe(&error)))
     }
 
     pub async fn userinfo(endpoints: &Endpoints, access_token: &str) -> Result<Claims, SignInError> {
