@@ -242,7 +242,7 @@ pub fn detect() -> Install {
     };
     // Through any symlink first: `/usr/bin/name` pointing into `/opt` is one
     // install, and only the real path says which.
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let exe = alterion_fs::canonicalize(&exe).unwrap_or(exe);
     let path = exe.to_string_lossy().replace('\\', "/");
 
     if path.contains(".app/Contents/MacOS/") {
@@ -974,7 +974,7 @@ pub fn sweep_previous() {
 /// The half of the sweep that can be pointed at a directory of its own.
 fn sweep_beside(exe: &Path) {
     if let Some(previous) = previous_beside(exe) {
-        let _ = std::fs::remove_file(previous);
+        let _ = alterion_fs::remove_file(previous);
     }
 }
 
@@ -1010,7 +1010,7 @@ fn swap_in(binary: &[u8]) -> Result<PathBuf, String> {
             .to_string()
     })?;
     if cfg!(windows) {
-        rename_aside_then_write(&exe, binary, |path, bytes| std::fs::write(path, bytes))
+        rename_aside_then_write(&exe, binary, |path, bytes| alterion_fs::write(path, bytes))
     } else {
         stage_then_rename(&exe, binary)
     }
@@ -1037,9 +1037,9 @@ fn rename_aside_then_write(
 
     // A leftover from an earlier update is in the way of this rename, and it
     // is only still here because it was locked when that update ended.
-    let _ = std::fs::remove_file(&kept);
+    let _ = alterion_fs::remove_file(&kept);
 
-    std::fs::rename(exe, &kept).map_err(|error| {
+    alterion_fs::rename(exe, &kept).map_err(|error| {
         format!("This version could not be moved aside, so it has been left as it was: {error}")
     })?;
 
@@ -1050,8 +1050,8 @@ fn rename_aside_then_write(
         // A part written binary under this name is worse than no file at all:
         // if putting the old one back also fails, whatever is left here is
         // what gets started next time.
-        let _ = std::fs::remove_file(exe);
-        return Err(match std::fs::rename(&kept, exe) {
+        let _ = alterion_fs::remove_file(exe);
+        return Err(match alterion_fs::rename(&kept, exe) {
             Ok(()) => format!("{error}. The previous version has been put back."),
             Err(second) => format!(
                 "{error}, and the previous version could not be put back either ({second}). It \
@@ -1083,20 +1083,20 @@ fn stage_then_rename(exe: &Path, binary: &[u8]) -> Result<PathBuf, String> {
         .ok_or_else(|| "This program is not in a directory it can be replaced in.".to_string())?;
 
     let staged = directory.join(format!(".{name}.new"));
-    std::fs::write(&staged, binary).map_err(|error| {
+    alterion_fs::write(&staged, binary).map_err(|error| {
         format!(
             "The new version could not be written to {}: {error}",
             directory.display()
         )
     })?;
     if let Err(error) = make_runnable(&staged) {
-        let _ = std::fs::remove_file(&staged);
+        let _ = alterion_fs::remove_file(&staged);
         return Err(error);
     }
 
-    let _ = std::fs::remove_file(&kept);
-    if let Err(error) = std::fs::copy(exe, &kept) {
-        let _ = std::fs::remove_file(&staged);
+    let _ = alterion_fs::remove_file(&kept);
+    if let Err(error) = alterion_fs::copy(exe, &kept) {
+        let _ = alterion_fs::remove_file(&staged);
         return Err(format!(
             "The current version could not be set aside, so it has been left alone: {error}"
         ));
@@ -1104,9 +1104,9 @@ fn stage_then_rename(exe: &Path, binary: &[u8]) -> Result<PathBuf, String> {
 
     // The one step that changes anything. Until it lands the name still points
     // at the working binary, and if it fails nothing has moved.
-    if let Err(error) = std::fs::rename(&staged, exe) {
-        let _ = std::fs::remove_file(&staged);
-        let _ = std::fs::remove_file(&kept);
+    if let Err(error) = alterion_fs::rename(&staged, exe) {
+        let _ = alterion_fs::remove_file(&staged);
+        let _ = alterion_fs::remove_file(&kept);
         return Err(format!(
             "The new version could not be put in place, so this one has been left as it was: {error}"
         ));
@@ -1118,7 +1118,7 @@ fn stage_then_rename(exe: &Path, binary: &[u8]) -> Result<PathBuf, String> {
 #[cfg(unix)]
 fn make_runnable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+    alterion_fs::set_permissions(path, alterion_fs::Permissions::from_mode(0o755))
         .map_err(|error| format!("The new version could not be made executable: {error}"))
 }
 
@@ -1130,7 +1130,7 @@ fn make_runnable(_path: &Path) -> Result<(), String> {
 /// Keep a checked installer somewhere it can be run from.
 fn keep_installer(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, bytes)
+    alterion_fs::write(&path, bytes)
         .map_err(|error| format!("The installer could not be saved: {error}"))?;
     Ok(path)
 }
@@ -1160,7 +1160,7 @@ pub fn run_installer(path: &Path, want: &str) -> Result<(), String> {
     // The window is small and the directory is this account's, so this is not
     // a likely attack so much as the difference between a property that holds
     // and one that usually holds.
-    let bytes = std::fs::read(path)
+    let bytes = alterion_fs::read(path)
         .map_err(|error| format!("The downloaded installer could not be read back: {error}"))?;
     verify(&bytes, want)?;
     drop(bytes);
@@ -1696,14 +1696,14 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
             .join(format!("alterion-update-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a directory to work in");
+        let _ = alterion_fs::remove_dir_all(&dir);
+        alterion_fs::create_dir_all(&dir).expect("a directory to work in");
         dir
     }
 
     /// The write that lands, for the tests that are not about it failing.
     fn writing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        std::fs::write(path, bytes)
+        alterion_fs::write(path, bytes)
     }
 
     #[test]
@@ -1713,12 +1713,12 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // sequence is the same wherever it runs.
         let dir = scratch("rename");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the old binary").expect("an old binary to replace");
+        alterion_fs::write(&exe, b"the old binary").expect("an old binary to replace");
 
         let kept = rename_aside_then_write(&exe, b"the new binary", writing).expect("the swap");
 
-        assert_eq!(std::fs::read(&exe).expect("the new one"), b"the new binary");
-        assert_eq!(std::fs::read(&kept).expect("the old one"), b"the old binary");
+        assert_eq!(alterion_fs::read(&exe).expect("the new one"), b"the new binary");
+        assert_eq!(alterion_fs::read(&kept).expect("the old one"), b"the old binary");
         assert_eq!(
             kept,
             dir.join("alterion-open-test.exe.old"),
@@ -1732,13 +1732,13 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // and it sits in exactly the name this update needs.
         let dir = scratch("leftover");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the old binary").expect("an old binary");
-        std::fs::write(dir.join("alterion-open-test.exe.old"), b"older still")
+        alterion_fs::write(&exe, b"the old binary").expect("an old binary");
+        alterion_fs::write(dir.join("alterion-open-test.exe.old"), b"older still")
             .expect("a leftover");
 
         let kept = rename_aside_then_write(&exe, b"the new binary", writing).expect("the swap");
-        assert_eq!(std::fs::read(&kept).expect("the old one"), b"the old binary");
-        assert_eq!(std::fs::read(&exe).expect("the new one"), b"the new binary");
+        assert_eq!(alterion_fs::read(&kept).expect("the old one"), b"the old binary");
+        assert_eq!(alterion_fs::read(&exe).expect("the new one"), b"the new binary");
     }
 
     #[test]
@@ -1748,7 +1748,7 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // all. Nothing may end there.
         let dir = scratch("recovery");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the old binary").expect("an old binary");
+        alterion_fs::write(&exe, b"the old binary").expect("an old binary");
 
         let refused = rename_aside_then_write(&exe, b"the new binary", |_, _| {
             Err(std::io::Error::other("the disk is full"))
@@ -1756,7 +1756,7 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         .expect_err("a write that did not happen must not be reported as a swap");
 
         assert_eq!(
-            std::fs::read(&exe).expect("the old binary, back under its own name"),
+            alterion_fs::read(&exe).expect("the old binary, back under its own name"),
             b"the old binary"
         );
         assert!(
@@ -1773,16 +1773,16 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // time.
         let dir = scratch("partial");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the old binary").expect("an old binary");
+        alterion_fs::write(&exe, b"the old binary").expect("an old binary");
 
         let refused = rename_aside_then_write(&exe, b"the new binary", |path, _| {
-            std::fs::write(path, b"half a bin")?;
+            alterion_fs::write(path, b"half a bin")?;
             Err(std::io::Error::other("and then the disk filled up"))
         })
         .expect_err("a half written binary is not an installed one");
 
         assert_eq!(
-            std::fs::read(&exe).expect("the old binary, back"),
+            alterion_fs::read(&exe).expect("the old binary, back"),
             b"the old binary",
             "the half written one must not survive"
         );
@@ -1800,7 +1800,7 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
     fn a_replaced_binary_is_found_under_its_real_name() {
         let dir = scratch("deleted");
         let real = dir.join("alterion-open-test");
-        std::fs::write(&real, b"binary").expect("write");
+        alterion_fs::write(&real, b"binary").expect("write");
 
         // What the suffix means, taken off only when it names something.
         let described = PathBuf::from(format!("{} (deleted)", real.display()));
@@ -1816,7 +1816,7 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // A binary really called that keeps its name: nothing is stripped
         // unless what is left is a file.
         let odd = dir.join("plan (deleted)");
-        std::fs::write(&odd, b"binary").expect("write");
+        alterion_fs::write(&odd, b"binary").expect("write");
         assert!(odd.exists());
         let stripped = odd
             .to_string_lossy()
@@ -1833,12 +1833,12 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // needs and nothing else does.
         let dir = scratch("stage");
         let exe = dir.join("alterion-open-test");
-        std::fs::write(&exe, b"the old binary").expect("an old binary");
+        alterion_fs::write(&exe, b"the old binary").expect("an old binary");
 
         let kept = stage_then_rename(&exe, b"the new binary").expect("the swap");
 
-        assert_eq!(std::fs::read(&exe).expect("the new one"), b"the new binary");
-        assert_eq!(std::fs::read(&kept).expect("the old one"), b"the old binary");
+        assert_eq!(alterion_fs::read(&exe).expect("the new one"), b"the new binary");
+        assert_eq!(alterion_fs::read(&kept).expect("the old one"), b"the old binary");
         assert!(
             !dir.join(".alterion-open-test.new").exists(),
             "the staging file is a step, not a leftover"
@@ -1851,9 +1851,9 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
     fn the_previous_version_is_swept_at_the_next_start() {
         let dir = scratch("sweep");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the running binary").expect("a running binary");
+        alterion_fs::write(&exe, b"the running binary").expect("a running binary");
         let previous = dir.join("alterion-open-test.exe.old");
-        std::fs::write(&previous, b"the one it replaced").expect("a previous version");
+        alterion_fs::write(&previous, b"the one it replaced").expect("a previous version");
 
         sweep_beside(&exe);
 
@@ -1869,9 +1869,9 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
         // cannot be removed is arranged on a machine with no such locking.
         let dir = scratch("locked");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the running binary").expect("a running binary");
+        alterion_fs::write(&exe, b"the running binary").expect("a running binary");
         let previous = dir.join("alterion-open-test.exe.old");
-        std::fs::create_dir(&previous).expect("something remove_file will not remove");
+        alterion_fs::create_dir(&previous).expect("something remove_file will not remove");
 
         sweep_beside(&exe);
 
@@ -1883,7 +1883,7 @@ e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4 *AlterionOpenPr
     fn a_sweep_with_nothing_to_sweep_is_a_sweep_that_does_nothing() {
         let dir = scratch("nothing");
         let exe = dir.join("alterion-open-test.exe");
-        std::fs::write(&exe, b"the running binary").expect("a running binary");
+        alterion_fs::write(&exe, b"the running binary").expect("a running binary");
 
         sweep_beside(&exe);
 

@@ -1,0 +1,23 @@
+[package]
+name = "alterion-web-ureq"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The part of ureq's blocking API the Alterion applications use, answered by the browser's XMLHttpRequest, for their wasm builds"
+
+# Depended on under the name `ureq`:
+#   ureq = { package = "alterion-web-ureq", path = "..." }
+# so every call site keeps reading `ureq::get(..).call()`. On the desktop it is
+# ureq itself, re-exported unchanged; in the browser it is this crate's own
+# client over XMLHttpRequest. (Cargo will not let one dependency name point at
+# two packages by target, which is why the switch lives in here.)
+[lib]
+name = "ureq"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["XmlHttpRequest", "XmlHttpRequestResponseType"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+real-ureq = { package = "ureq", version = "3.4.0", default-features = false, features = ["rustls"] }

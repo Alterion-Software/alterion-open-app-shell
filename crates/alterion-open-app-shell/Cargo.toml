@@ -23,6 +23,8 @@ print = []
 mcp = ["dep:alterion-mcp-base"]
 
 [dependencies]
+# std::fs on the desktop; a disk kept in IndexedDB in the browser build.
+alterion-fs = { path = "../alterion-fs" }
 alterion-mcp-base = { path = "../alterion-mcp-base", optional = true }
 alterion-fonts = { path = "../alterion-fonts" }
 chrono = { version = "0.4", features = ["serde"] }
@@ -31,14 +33,29 @@ gpui = "0.3.0"
 # `wayland` and `x11` are off by default, and without either one gpui
 # quietly falls back to its headless backend: the process runs and no window
 # ever appears.
-gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+gpui_platform = { version = "0.3.0", default-features = false, features = ["wayland", "x11"] }
 log = "0.4"
 parley = "0.10"
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = "0.11.0"
 unicode-segmentation = "1.13"
-ureq = { version = "3.4.0", default-features = false, features = ["rustls"] }
+# std::time::Instant and SystemTime on the desktop (re-exported, the same
+# types); the browser's clock in a wasm build, where std's panics.
+web-time = "1.1"
+# ureq on the desktop, the browser's own client in a wasm build.
+ureq = { package = "alterion-web-ureq", path = "../alterion-web-ureq" }
+
+# The browser build: its random source, its storage and its pages.
+[target.'cfg(target_family = "wasm")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Blob", "BlobPropertyBag", "Clipboard", "Document", "Element", "HtmlAnchorElement",
+    "HtmlElement", "Location", "Navigator", "Storage", "Url", "Window", "console",
+] }
 
 [dev-dependencies]
 # The test window and `debug_bounds`, for the layout tests of the floating

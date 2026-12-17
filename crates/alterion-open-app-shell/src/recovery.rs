@@ -58,7 +58,25 @@ fn directory() -> Option<PathBuf> {
 /// by a crash from one belonging to a copy of the application that is still
 /// running, so two open windows never offer each other's work back.
 fn snapshot_path<S: Snapshot>() -> Option<PathBuf> {
-    Some(directory()?.join(format!("session-{}.{}", std::process::id(), S::EXTENSION)))
+    Some(directory()?.join(format!("session-{}.{}", session_id(), S::EXTENSION)))
+}
+
+/// What names this session's snapshot: the process id on the desktop. A
+/// browser tab has no process id of its own to give, so it draws a number
+/// once instead.
+#[cfg(not(target_family = "wasm"))]
+fn session_id() -> u32 {
+    std::process::id()
+}
+
+#[cfg(target_family = "wasm")]
+fn session_id() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| {
+        let mut bytes = [0u8; 4];
+        let _ = getrandom::fill(&mut bytes);
+        u32::from_le_bytes(bytes) | 1
+    })
 }
 
 /// Where the document came from, remembered alongside the snapshot.
@@ -86,7 +104,7 @@ pub struct Recovered {
 pub fn write<S: Snapshot>(document: &S, origin: Option<&Path>) {
     let Some(path) = snapshot_path::<S>() else { return };
     let Some(parent) = path.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() {
+    if alterion_fs::create_dir_all(parent).is_err() {
         return;
     }
 
@@ -97,10 +115,10 @@ pub fn write<S: Snapshot>(document: &S, origin: Option<&Path>) {
     // where it came from, so the two can never disagree.
     match origin {
         Some(origin) => {
-            let _ = std::fs::write(origin_path(&path), origin.to_string_lossy().as_bytes());
+            let _ = alterion_fs::write(origin_path(&path), origin.to_string_lossy().as_bytes());
         }
         None => {
-            let _ = std::fs::remove_file(origin_path(&path));
+            let _ = alterion_fs::remove_file(origin_path(&path));
         }
     }
 }
@@ -108,8 +126,8 @@ pub fn write<S: Snapshot>(document: &S, origin: Option<&Path>) {
 /// Drop this session's snapshot, once there is nothing left to recover.
 pub fn discard<S: Snapshot>() {
     let Some(path) = snapshot_path::<S>() else { return };
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(origin_path(&path));
+    let _ = alterion_fs::remove_file(&path);
+    let _ = alterion_fs::remove_file(origin_path(&path));
 }
 
 /// Whether a process is still running.
@@ -143,7 +161,7 @@ pub fn find_abandoned<S: Snapshot>() -> Vec<Recovered> {
     let Some(dir) = directory() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = alterion_fs::read_dir(&dir) else {
         return Vec::new();
     };
 
@@ -155,7 +173,7 @@ pub fn find_abandoned<S: Snapshot>() -> Vec<Recovered> {
         }
         // Our own snapshot, and those of other running copies, are not lost.
         match pid_of(&path) {
-            Some(pid) if pid == std::process::id() || is_running(pid) => continue,
+            Some(pid) if pid == session_id() || is_running(pid) => continue,
             Some(_) => {}
             None => continue,
         }
@@ -163,12 +181,12 @@ pub fn find_abandoned<S: Snapshot>() -> Vec<Recovered> {
         // A snapshot that will not open is worse than none: offering it would
         // promise work back and then fail to produce it.
         if !S::opens(&path) {
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_file(origin_path(&path));
+            let _ = alterion_fs::remove_file(&path);
+            let _ = alterion_fs::remove_file(origin_path(&path));
             continue;
         }
 
-        let origin = std::fs::read_to_string(origin_path(&path))
+        let origin = alterion_fs::read_to_string(origin_path(&path))
             .ok()
             .map(|text| PathBuf::from(text.trim()))
             .filter(|p| !p.as_os_str().is_empty());
@@ -187,8 +205,8 @@ pub fn find_abandoned<S: Snapshot>() -> Vec<Recovered> {
 
 /// Forget a snapshot the user has decided against, or has already taken back.
 pub fn clear(snapshot: &Path) {
-    let _ = std::fs::remove_file(snapshot);
-    let _ = std::fs::remove_file(origin_path(snapshot));
+    let _ = alterion_fs::remove_file(snapshot);
+    let _ = alterion_fs::remove_file(origin_path(snapshot));
 }
 
 #[cfg(test)]
@@ -202,11 +220,11 @@ mod tests {
         const UNTITLED: &'static str = "Untitled note";
 
         fn write_to(&self, path: &Path) -> Result<(), String> {
-            std::fs::write(path, b"note").map_err(|why| why.to_string())
+            alterion_fs::write(path, b"note").map_err(|why| why.to_string())
         }
 
         fn opens(path: &Path) -> bool {
-            std::fs::read(path).is_ok_and(|bytes| bytes == b"note")
+            alterion_fs::read(path).is_ok_and(|bytes| bytes == b"note")
         }
     }
 
@@ -241,12 +259,12 @@ mod tests {
     #[test]
     fn the_application_decides_what_opens() {
         let dir = std::env::temp_dir().join(format!("alterion-recovery-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a directory to work in");
+        alterion_fs::create_dir_all(&dir).expect("a directory to work in");
         let path = dir.join("session-1.xlsx");
         Note.write_to(&path).expect("written");
         assert!(Note::opens(&path));
-        std::fs::write(&path, b"torn").expect("written");
+        alterion_fs::write(&path, b"torn").expect("written");
         assert!(!Note::opens(&path));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 }

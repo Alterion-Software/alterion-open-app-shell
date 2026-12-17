@@ -8,7 +8,8 @@
 //! things people do next: open the file, or find it.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{App, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -155,7 +156,9 @@ pub fn saved_toast(
                 .justify_end()
                 .gap(px(8.0))
                 .child(
-                    Button::new("saved-toast-reveal", "Show in folder")
+                    // In the browser the file is on the page's own disk, and
+                    // what a person wants from it there is a copy on theirs.
+                    Button::new("saved-toast-reveal", if cfg!(target_family = "wasm") { "Download" } else { "Show in folder" })
                         .icon("folder-open")
                         .on_click(move |_, _, _| report("show", &to_show, show_in_folder(&to_show))),
                 )
@@ -177,12 +180,26 @@ fn report(what: &str, path: &Path, outcome: std::io::Result<()>) {
 }
 
 /// Open a file in whatever the desktop opens that kind of file with.
+#[cfg(not(target_family = "wasm"))]
 pub fn open(path: &Path) -> std::io::Result<()> {
     desktop_open(path.as_os_str(), false)
 }
 
 /// Show the file in the file manager: selected where the platform can do
 /// that, otherwise its folder opened.
+/// In the browser: a page, a PDF or a picture opens in a tab of its own;
+/// anything else is downloaded, which is what opening it means there.
+#[cfg(target_family = "wasm")]
+pub fn open(path: &Path) -> std::io::Result<()> {
+    crate::web::open_file(path).map_err(std::io::Error::other)
+}
+
+/// In the browser: download the file from the page's disk.
+#[cfg(target_family = "wasm")]
+pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
+    crate::web::download_file(path).map_err(std::io::Error::other)
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     desktop_open(path.as_os_str(), true)
@@ -190,7 +207,7 @@ pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
 
 /// Show the file in the file manager: selected where the desktop can do
 /// that, otherwise its folder opened.
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_family = "wasm")))]
 pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     // The freedesktop file manager interface selects the file; not every
     // desktop has it, and then the folder is what can be shown.
@@ -201,13 +218,13 @@ pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     desktop_open(folder.as_os_str(), false)
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_family = "wasm")))]
 fn select_over_dbus(path: &Path) -> bool {
     use std::process::{Command, Stdio};
 
     use crate::quiet::Quiet;
 
-    let Ok(absolute) = std::fs::canonicalize(path) else {
+    let Ok(absolute) = alterion_fs::canonicalize(path) else {
         return false;
     };
     let uri = format!("file://{}", absolute.display());
@@ -231,6 +248,7 @@ fn select_over_dbus(path: &Path) -> bool {
 /// Hand a path to the desktop's opener. `select` asks the file manager to
 /// show the file selected in its folder rather than to open it, where the
 /// platform's opener has a way to say so.
+#[cfg(not(target_family = "wasm"))]
 fn desktop_open(target: &std::ffi::OsStr, select: bool) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
 

@@ -22,6 +22,12 @@ pub fn describe(error: &ureq::Error) -> String {
 /// the reasons are practical as well. The user can see the address bar and the
 /// certificate, their password manager works, and a session they already have
 /// with the identity provider is reused rather than asked for again.
+#[cfg(target_family = "wasm")]
+pub fn open_in_browser(url: &str) -> std::io::Result<()> {
+    crate::web::open_tab(url).map_err(std::io::Error::other)
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn open_in_browser(url: &str) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
 

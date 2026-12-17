@@ -76,6 +76,10 @@ fn resolve_config_root(
 /// The user's home folder: `HOME` on Unix, `USERPROFILE` on Windows, each
 /// falling back to the other, then `HOMEDRIVE` and `HOMEPATH`.
 pub fn home_dir() -> Option<PathBuf> {
+    // The browser's disk has one user, and this is their folder.
+    #[cfg(target_family = "wasm")]
+    return Some(PathBuf::from(alterion_fs::WEB_HOME));
+    #[cfg_attr(target_family = "wasm", allow(unreachable_code))]
     let names: &[&str] = if cfg!(windows) { &["USERPROFILE", "HOME"] } else { &["HOME", "USERPROFILE"] };
     for name in names {
         if let Some(value) = std::env::var_os(name) {
@@ -100,9 +104,19 @@ pub fn path() -> Option<PathBuf> {
     config_root().map(|dir| dir.join("config.cfg"))
 }
 
+/// In the browser the settings file is one entry in the page's local
+/// storage, named for the application.
+#[cfg(target_family = "wasm")]
+fn settings_key() -> String {
+    format!("{}/config.cfg", crate::identity::get().name)
+}
+
 /// The file's text, if there is one.
 pub fn read_file() -> Option<String> {
-    std::fs::read_to_string(path()?).ok()
+    #[cfg(target_family = "wasm")]
+    return crate::web::storage_get(&settings_key());
+    #[cfg(not(target_family = "wasm"))]
+    return alterion_fs::read_to_string(path()?).ok();
 }
 
 /// Write the file.
@@ -110,14 +124,20 @@ pub fn read_file() -> Option<String> {
 /// Quiet on failure: this is called whenever a preference changes, and a
 /// dialog about an unwritable config directory in the middle of choosing a
 /// theme would be worse than the setting not sticking.
+#[cfg_attr(target_family = "wasm", allow(unreachable_code))]
 pub fn write_file(text: &str) {
+    #[cfg(target_family = "wasm")]
+    {
+        crate::web::storage_set(&settings_key(), text);
+        return;
+    }
     let Some(path) = path() else { return };
     if let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_err()
+        && alterion_fs::create_dir_all(parent).is_err()
     {
         return;
     }
-    let _ = std::fs::write(path, text);
+    let _ = alterion_fs::write(path, text);
 }
 
 /// Every `key = value` in a settings file, keys lower cased. Comments,

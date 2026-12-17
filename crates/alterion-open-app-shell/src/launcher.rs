@@ -27,7 +27,8 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{
     App, Bounds, Context, Hsla, Render, Window, WindowBackgroundAppearance,
@@ -165,8 +166,8 @@ impl Launcher {
         let prefix = crate::identity::get().env_prefix.to_ascii_lowercase();
         let ready_file = std::env::temp_dir().join(format!("{prefix}-ready-{pid}"));
         let go_file = std::env::temp_dir().join(format!("{prefix}-go-{pid}"));
-        let _ = std::fs::remove_file(&ready_file);
-        let _ = std::fs::remove_file(&go_file);
+        let _ = alterion_fs::remove_file(&ready_file);
+        let _ = alterion_fs::remove_file(&go_file);
 
         // The clock. It runs whether or not frames are drawn.
         cx.spawn(async move |this, cx| {
@@ -269,7 +270,7 @@ impl Launcher {
                 // file to a copy that was already open. Nothing left to wait for.
                 let gone = !matches!(editor.try_wait(), Ok(None));
                 if ready || gone || t - since > READY_TIMEOUT {
-                    let _ = std::fs::remove_file(&self.ready_file);
+                    let _ = alterion_fs::remove_file(&self.ready_file);
                     self.status = "Ready".into();
                     let from = (t + AFTER_READY).max(MIN_SHOW);
                     self.enter(Phase::Closing { from });
@@ -284,7 +285,7 @@ impl Launcher {
                 if t >= from + FADE {
                     // GO only once the splash is gone, so the editor's window
                     // is never on screen at the same time as this one.
-                    let _ = std::fs::write(&self.go_file, b"go");
+                    let _ = alterion_fs::write(&self.go_file, b"go");
                     cx.quit();
                     return false;
                 }

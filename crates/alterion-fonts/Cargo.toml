@@ -12,7 +12,10 @@ default = ["net"]
 net = ["dep:ureq"]
 
 [dependencies]
+# std::fs on the desktop; a disk kept in IndexedDB in the browser build.
+alterion-fs = { path = "../alterion-fs" }
 # Reading a downloaded file as a font before it is written anywhere. The
 # version the Alterion applications already have in their trees.
 skrifa = "0.42"
-ureq = { version = "3.4.0", default-features = false, features = ["rustls"], optional = true }
+# ureq on the desktop, the browser's own client in a wasm build.
+ureq = { package = "alterion-web-ureq", path = "../alterion-web-ureq", optional = true }

@@ -108,7 +108,7 @@ impl Handed {
             Some(encoded) => std::borrow::Cow::Owned(decode(encoded)?),
             None => std::borrow::Cow::Borrowed(argument),
         };
-        let path = std::fs::canonicalize(argument.as_ref()).ok()?;
+        let path = alterion_fs::canonicalize(argument.as_ref()).ok()?;
         path.is_file().then_some(Handed::Path(path))
     }
 
@@ -232,7 +232,7 @@ fn offer(wanted: &Handed) -> bool {
         return false;
     };
     let Some(port) = port_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| alterion_fs::read_to_string(path).ok())
         .and_then(|text| text.trim().parse::<u16>().ok())
         .filter(|port| *port != 0)
     else {
@@ -274,11 +274,11 @@ fn listen() {
 
     if let Some(path) = port_path() {
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = alterion_fs::create_dir_all(parent);
         }
         // Over whatever was there. A port file naming a copy that has gone is
         // the ordinary case after a crash, and this is where it is put right.
-        if std::fs::write(&path, address.port().to_string()).is_err() {
+        if alterion_fs::write(&path, address.port().to_string()).is_err() {
             return;
         }
     }
@@ -384,10 +384,10 @@ mod tests {
         // the desktop hands a local file over in, and whichever directory it
         // was looking at, what goes on the wire is one absolute path.
         let dir = std::env::temp_dir().join(format!("alterion-handoff-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a directory to work in");
+        alterion_fs::create_dir_all(&dir).expect("a directory to work in");
         let file = dir.join("bridge.xlsx");
-        std::fs::write(&file, b"not really a workbook").expect("a file to point at");
-        let real = std::fs::canonicalize(&file).expect("it is there");
+        alterion_fs::write(&file, b"not really a workbook").expect("a file to point at");
+        let real = alterion_fs::canonicalize(&file).expect("it is there");
 
         let plain = Handed::from_argument(&file.to_string_lossy());
         assert_eq!(plain, Some(Handed::Path(real.clone())));
@@ -400,7 +400,7 @@ mod tests {
             Handed::from_argument(&dir.join("missing.xlsx").to_string_lossy()),
             None
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 
     #[test]

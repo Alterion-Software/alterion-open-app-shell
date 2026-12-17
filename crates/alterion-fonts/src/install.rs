@@ -105,7 +105,7 @@ pub fn install(family: &str, files: Vec<FontFile>) -> Result<Installed, String> 
 
 /// Write the files into a folder, made if it is not there.
 pub fn write_into(folder: &Path, files: &[FontFile]) -> Result<Vec<PathBuf>, String> {
-    std::fs::create_dir_all(folder)
+    alterion_fs::create_dir_all(folder)
         .map_err(|why| format!("Could not make the font folder {}: {why}", folder.display()))?;
     let mut paths = Vec::new();
     for file in files {
@@ -116,15 +116,15 @@ pub fn write_into(folder: &Path, files: &[FontFile]) -> Result<Vec<PathBuf>, Str
         if target.parent() != Some(folder) {
             return Err(format!("{name} would not land in the font folder."));
         }
-        if std::fs::read(&target).is_ok_and(|there| there == file.bytes) {
+        if alterion_fs::read(&target).is_ok_and(|there| there == file.bytes) {
             paths.push(target);
             continue;
         }
         let partial = folder.join(format!("{name}.part"));
-        std::fs::write(&partial, &file.bytes)
+        alterion_fs::write(&partial, &file.bytes)
             .map_err(|why| format!("Could not write {name}: {why}"))?;
-        if let Err(why) = std::fs::rename(&partial, &target) {
-            let _ = std::fs::remove_file(&partial);
+        if let Err(why) = alterion_fs::rename(&partial, &target) {
+            let _ = alterion_fs::remove_file(&partial);
             return Err(format!("Could not put {name} in place: {why}"));
         }
         paths.push(target);
@@ -237,15 +237,15 @@ mod tests {
     impl Scratch {
         fn new(name: &str) -> Scratch {
             let path = std::env::temp_dir().join(format!("alterion-fonts-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).expect("scratch folder");
+            let _ = alterion_fs::remove_dir_all(&path);
+            alterion_fs::create_dir_all(&path).expect("scratch folder");
             Scratch(path)
         }
     }
 
     impl Drop for Scratch {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = alterion_fs::remove_dir_all(&self.0);
         }
     }
 
@@ -293,9 +293,9 @@ mod tests {
             let file = FontFile::read("InterVariable.ttf", INTER.to_vec()).expect("a font");
             let written = write_into(&target, std::slice::from_ref(&file)).expect("written");
             assert_eq!(written, [target.join("InterVariable.ttf")]);
-            assert_eq!(std::fs::read(&written[0]).expect("read back"), INTER);
+            assert_eq!(alterion_fs::read(&written[0]).expect("read back"), INTER);
             // Nothing left half written beside it.
-            let names: Vec<_> = std::fs::read_dir(&target)
+            let names: Vec<_> = alterion_fs::read_dir(&target)
                 .expect("list")
                 .map(|entry| entry.expect("entry").file_name())
                 .collect();

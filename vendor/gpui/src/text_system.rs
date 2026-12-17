@@ -237,7 +237,7 @@ pub struct TextSystem {
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
-    fallback_font_stack: SmallVec<[Font; 2]>,
+    fallback_font_stack: RwLock<SmallVec<[Font; 2]>>,
     font_generation: Arc<AtomicUsize>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
     missing_glyph_receiver: Mutex<Option<MissingGlyphReceiver>>,
@@ -252,6 +252,19 @@ enum CachedFont {
 
 impl TextSystem {
     /// Create a new TextSystem with the given platform text system.
+    /// Try `font` after the built-in fallbacks when a requested family is
+    /// missing. Alterion patch: a platform with no system fonts (the
+    /// browser) has nothing in the built-in list, and an application that
+    /// carries its own font names it here so a missing family falls back to
+    /// it instead of panicking.
+    pub fn add_fallback_font(&self, font: Font) {
+        let mut stack = self.fallback_font_stack.write();
+        if !stack.contains(&font) {
+            stack.push(font);
+        }
+    }
+
+    /// Create the text system over the platform's own.
     pub fn new(platform_text_system: Arc<dyn PlatformTextSystem>) -> Self {
         let (sender, receiver) = async_channel::bounded(MAX_REPORTED_MISSING_GLYPHS);
         let missing_glyph_generation = Arc::<AtomicUsize>::default();
@@ -261,7 +274,7 @@ impl TextSystem {
             raster_bounds: RwLock::default(),
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
-            fallback_font_stack: smallvec![
+            fallback_font_stack: RwLock::new(smallvec![
                 // TODO: Remove this when Linux have implemented setting fallbacks.
                 font(".ZedMono"),
                 font(".ZedSans"),
@@ -273,7 +286,7 @@ impl TextSystem {
                 font("Noto Sans"),    // KDE
                 font("DejaVu Sans"),
                 font("Arial"), // macOS, Windows
-            ],
+            ]),
             font_generation: Arc::default(),
             missing_glyph_reporter: Arc::new(MissingGlyphReporter {
                 generation: missing_glyph_generation.clone(),
@@ -613,7 +626,7 @@ impl TextSystem {
             if let Some(font_id) = lookup_font(font) {
                 Some(font_id)
             } else {
-                let font_id = self.fallback_font_stack.iter().find_map(lookup_font);
+                let font_id = self.fallback_font_stack.read().iter().find_map(lookup_font);
                 if let Some(font_id) = font_id {
                     font_ids.with_upgraded(|font_ids| {
                         font_ids.insert(font.clone(), CachedFont::Fallback(font_id));
@@ -630,6 +643,7 @@ impl TextSystem {
                 "failed to resolve font '{}' or any of the fallbacks: {}",
                 font.family,
                 self.fallback_font_stack
+                    .read()
                     .iter()
                     .map(|fallback| &fallback.family)
                     .join(", ")
@@ -1425,7 +1439,7 @@ pub(crate) mod font_resolution_tests {
         {
             let mut font_ids = text_system.font_ids_by_font.write();
             font_ids.insert(requested.clone(), missing.clone());
-            for fallback in &text_system.fallback_font_stack {
+            for fallback in text_system.fallback_font_stack.read().iter() {
                 font_ids.insert(fallback.clone(), missing.clone());
             }
             font_ids.insert(font("Arial"), CachedFont::Direct(FontId(42)));
@@ -1434,7 +1448,7 @@ pub(crate) mod font_resolution_tests {
         assert_eq!(text_system.resolve_font(&requested), FontId(42));
         assert_eq!(text_system.get_font_for_id(FontId(42)), Some(font("Arial")));
 
-        text_system.fallback_font_stack.clear();
+        text_system.fallback_font_stack.write().clear();
         assert_eq!(text_system.resolve_font(&requested), FontId(42));
     }
 

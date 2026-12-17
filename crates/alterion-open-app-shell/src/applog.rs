@@ -50,7 +50,7 @@ use std::io::Write as _;
 #[cfg(feature = "collab")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use web_time::Instant;
 
 /// How often the live timer says it is still turning.
 ///
@@ -124,7 +124,7 @@ fn open() -> Option<Mutex<File>> {
     }
     let path = crate::settings::config_root()?.join("log.log");
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = alterion_fs::create_dir_all(parent);
     }
     rotate(&path);
     File::create(&path).ok().map(Mutex::new)
@@ -149,11 +149,19 @@ fn previous(path: &Path) -> PathBuf {
 /// like everything else here. There being no previous log is the ordinary case
 /// on a first run, and it is not worth a word.
 fn rotate(path: &Path) {
-    let _ = std::fs::rename(path, previous(path));
+    let _ = alterion_fs::rename(path, previous(path));
 }
 
 /// Write one line, with the seconds since start up in front of it.
+#[cfg_attr(target_family = "wasm", allow(unreachable_code))]
 pub fn line(what: std::fmt::Arguments<'_>) {
+    // The browser keeps no files; its console is the log there.
+    #[cfg(target_family = "wasm")]
+    {
+        let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+        web_sys::console::log_1(&format!("[{elapsed:9.3}] {what}").into());
+        return;
+    }
     let Some(sink) = sink() else {
         return;
     };
@@ -298,8 +306,8 @@ mod tests {
             "alterion-applog-{}-{name}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a directory to work in");
+        let _ = alterion_fs::remove_dir_all(&dir);
+        alterion_fs::create_dir_all(&dir).expect("a directory to work in");
         dir
     }
 
@@ -318,18 +326,18 @@ mod tests {
         let dir = scratch("kept");
         let log = dir.join("log.log");
 
-        std::fs::write(&log, "the run that ended").expect("write");
+        alterion_fs::write(&log, "the run that ended").expect("write");
         rotate(&log);
 
         assert!(!log.exists(), "the current name is free for the new run");
         assert_eq!(
-            std::fs::read_to_string(previous(&log)).expect("the previous run"),
+            alterion_fs::read_to_string(previous(&log)).expect("the previous run"),
             "the run that ended",
             "what the last run wrote has to survive the next start up, because \
              a fault while closing is written in its final lines"
         );
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -337,20 +345,20 @@ mod tests {
         let dir = scratch("one");
         let log = dir.join("log.log");
 
-        std::fs::write(&log, "oldest").expect("write");
+        alterion_fs::write(&log, "oldest").expect("write");
         rotate(&log);
-        std::fs::write(&log, "newest").expect("write");
+        alterion_fs::write(&log, "newest").expect("write");
         rotate(&log);
 
         // Two files, never three. The run before last is not worth unbounded
         // disk, and the question is always about the run that just ended.
         assert_eq!(
-            std::fs::read_to_string(previous(&log)).expect("the previous run"),
+            alterion_fs::read_to_string(previous(&log)).expect("the previous run"),
             "newest"
         );
         assert!(!dir.join("log.log.1.1").exists());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -364,6 +372,6 @@ mod tests {
         rotate(&log);
         assert!(!previous(&log).exists());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 }

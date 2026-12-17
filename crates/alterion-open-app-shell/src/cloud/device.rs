@@ -171,7 +171,7 @@ fn tidy(value: &str) -> Option<String> {
 /// that one".
 #[cfg(any(target_os = "linux", test))]
 fn read_file(path: &str) -> Option<String> {
-    std::fs::read_to_string(path).ok().and_then(|text| tidy(&text))
+    alterion_fs::read_to_string(path).ok().and_then(|text| tidy(&text))
 }
 
 /// Run a command and take its output, if it runs at all.

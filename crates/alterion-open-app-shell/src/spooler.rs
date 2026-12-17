@@ -217,7 +217,7 @@ fn spool_windows(
         .map(|c| if c.is_alphanumeric() { c } else { '_' })
         .collect();
     path.push(format!("{safe}.pdf"));
-    std::fs::write(&path, document)
+    alterion_fs::write(&path, document)
         .map_err(|error| format!("Could not write the document to print: {error}"))?;
 
     let target = path.display().to_string();
@@ -314,11 +314,11 @@ pub fn save(path: &Path, document: &[u8]) -> Result<PathBuf, String> {
     };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
-        && std::fs::create_dir_all(parent).is_err()
+        && alterion_fs::create_dir_all(parent).is_err()
     {
         return Err(format!("Could not create {}", parent.display()));
     }
-    std::fs::write(&path, document).map_err(|error| format!("Could not write the file: {error}"))?;
+    alterion_fs::write(&path, document).map_err(|error| format!("Could not write the file: {error}"))?;
     Ok(path)
 }
 
@@ -342,19 +342,19 @@ mod tests {
         // A printer file that opens in a text editor because it was saved with
         // no extension helps nobody.
         let dir = std::env::temp_dir().join("alterion-spooler-test");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
         let written = save(&dir.join("plan"), b"%PDF-1.7\n").expect("written");
         assert_eq!(written.extension().and_then(|e| e.to_str()), Some("pdf"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_extension_the_user_chose_is_left_alone() {
         let dir = std::env::temp_dir().join("alterion-spooler-test-2");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
         let written = save(&dir.join("plan.print"), b"%PDF-1.7\n").expect("written");
         assert_eq!(written.extension().and_then(|e| e.to_str()), Some("print"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = alterion_fs::remove_dir_all(&dir);
     }
 
     #[test]

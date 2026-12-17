@@ -7,6 +7,8 @@ members = [
     "crates/alterion-mcp",
     "crates/alterion-video",
     "crates/alterion-fonts",
+    "crates/alterion-fs",
+    "crates/alterion-web-ureq",
 ]
 
 [workspace.package]

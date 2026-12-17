@@ -9,3 +9,6 @@ description = "What an Alterion application and its AI bridge share: the local e
 serde.workspace = true
 serde_json.workspace = true
 getrandom = "0.3"
+# std::time::Instant and SystemTime on the desktop (re-exported, the same
+# types); the browser's clock in a wasm build, where std's panics.
+web-time = "1.1"

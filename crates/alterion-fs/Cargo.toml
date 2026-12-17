@@ -1,0 +1,12 @@
+[package]
+name = "alterion-fs"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "std::fs for the Alterion applications: the real one on the desktop, a disk kept in the browser's IndexedDB in a wasm build"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-time = "1.1"

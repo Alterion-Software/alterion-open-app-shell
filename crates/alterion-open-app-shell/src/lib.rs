@@ -40,6 +40,10 @@ pub mod updates;
 pub mod viewport;
 pub mod welcome;
 
+/// What the browser build stands on: the page's storage and windows.
+#[cfg(target_family = "wasm")]
+pub mod web;
+
 #[cfg(feature = "cloud")]
 pub mod cloud;
 #[cfg(feature = "print")]

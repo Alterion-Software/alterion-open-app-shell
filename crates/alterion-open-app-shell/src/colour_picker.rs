@@ -839,7 +839,7 @@ impl Global for Popups {}
 
 fn load_recent(store: Option<&Path>) -> Vec<Rgb> {
     store
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| alterion_fs::read_to_string(path).ok())
         .map(|text| text.lines().filter_map(Rgb::parse).take(RECENT).collect())
         .unwrap_or_default()
 }
@@ -855,9 +855,9 @@ fn remember(rgb: Rgb, store: Option<&Path>, cx: &mut App) {
     if let Some(path) = store {
         let text: String = recent.iter().map(|rgb| format!("{}\n", rgb.hex())).collect();
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = alterion_fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(path, text);
+        let _ = alterion_fs::write(path, text);
     }
 }
 

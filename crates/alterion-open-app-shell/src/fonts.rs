@@ -285,6 +285,13 @@ pub fn register(cx: &mut gpui::App) {
     // symbols are read once, here, while the window is still being built,
     // rather than the first time the ribbon or the font list asks and has to
     // wait for them.
+    //
+    // Not in the browser, which has no threads to spare and no machine fonts
+    // to list: there the carried font is the whole catalogue, and so also
+    // what any family the page cannot find falls back to.
+    #[cfg(target_family = "wasm")]
+    cx.text_system().add_fallback_font(gpui::font(UI_FAMILY));
+    #[cfg(not(target_family = "wasm"))]
     std::thread::spawn(|| {
         system_default();
         spells_its_name(UI_FAMILY);

@@ -554,6 +554,24 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        // The browser only hands the clipboard over asynchronously, and only
+        // after asking; the text lands a moment later where the caret is.
+        #[cfg(target_family = "wasm")]
+        {
+            let read = cx.read_from_clipboard_async();
+            let _ = window;
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Some(item)) = read.await else { return };
+                let Some(text) = item.text() else { return };
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let text = if this.multiline { text } else { text.replace('\n', " ") };
+                    this.replace_text_in_range(None, &text, window, cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        #[cfg_attr(target_family = "wasm", allow(unreachable_code))]
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let text = if self.multiline { text } else { text.replace('\n', " ") };
             self.replace_text_in_range(None, &text, window, cx);

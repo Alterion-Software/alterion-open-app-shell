@@ -181,9 +181,18 @@ pub(crate) fn random_bytes(count: usize) -> Option<Vec<u8>> {
     use std::io::Read;
 
     let mut bytes = vec![0u8; count];
-    std::fs::File::open("/dev/urandom")
+    alterion_fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
         .ok()?;
+    Some(bytes)
+}
+
+/// The browser's generator, `crypto.getRandomValues`, which is the same
+/// system source reached through the page.
+#[cfg(target_family = "wasm")]
+pub(crate) fn random_bytes(count: usize) -> Option<Vec<u8>> {
+    let mut bytes = vec![0u8; count];
+    getrandom::fill(&mut bytes).ok()?;
     Some(bytes)
 }
 
@@ -497,7 +506,7 @@ impl TokenStore for FileStore {
         };
         // 0700 rather than the default: nobody else on the machine has any
         // business listing what is in here, let alone reading it.
-        std::fs::DirBuilder::new()
+        alterion_fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(parent)
@@ -505,7 +514,7 @@ impl TokenStore for FileStore {
 
         // The mode goes on at creation, not afterwards, so there is no instant
         // where the file exists and is readable by anyone else.
-        let mut file = std::fs::OpenOptions::new()
+        let mut file = alterion_fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
@@ -520,7 +529,7 @@ impl TokenStore for FileStore {
 
         // A file left over from an older build could have a wider mode already,
         // and truncating it does not narrow it.
-        let _ = std::fs::set_permissions(
+        let _ = alterion_fs::set_permissions(
             &self.path,
             std::os::unix::fs::PermissionsExt::from_mode(0o600),
         );
@@ -528,7 +537,7 @@ impl TokenStore for FileStore {
     }
 
     fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
-        match std::fs::read(&self.path) {
+        match alterion_fs::read(&self.path) {
             Ok(blob) if blob.is_empty() => Ok(None),
             Ok(blob) => Ok(Some(blob)),
             // Not there, or not readable: either way nobody is signed in.
@@ -537,7 +546,7 @@ impl TokenStore for FileStore {
     }
 
     fn clear(&self) -> Result<(), StoreError> {
-        match std::fs::remove_file(&self.path) {
+        match alterion_fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(StoreError::NotRemoved(format!(
@@ -1287,10 +1296,10 @@ mod tests {
         let _ = store.clear();
         store.save(b"sealed bytes").expect("save");
 
-        let mode = std::fs::metadata(&path).expect("the file").permissions().mode();
+        let mode = alterion_fs::metadata(&path).expect("the file").permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "got {:o}", mode & 0o777);
 
-        let directory = std::fs::metadata(path.parent().expect("a parent"))
+        let directory = alterion_fs::metadata(path.parent().expect("a parent"))
             .expect("the directory")
             .permissions()
             .mode();
@@ -1309,10 +1318,10 @@ mod tests {
         let store = FileStore::at(path.clone());
         let _ = store.clear();
         store.save(b"first").expect("save");
-        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("widen");
+        alterion_fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("widen");
 
         store.save(b"second").expect("save again");
-        let mode = std::fs::metadata(&path).expect("the file").permissions().mode();
+        let mode = alterion_fs::metadata(&path).expect("the file").permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "got {:o}", mode & 0o777);
         let _ = store.clear();
     }
