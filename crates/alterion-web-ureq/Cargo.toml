@@ -17,7 +17,18 @@ name = "ureq"
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["XmlHttpRequest", "XmlHttpRequestResponseType"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AbortController",
+    "AbortSignal",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "Response",
+    "Window",
+    "XmlHttpRequest",
+    "XmlHttpRequestResponseType",
+] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 real-ureq = { package = "ureq", version = "3.4.0", default-features = false, features = ["rustls"] }

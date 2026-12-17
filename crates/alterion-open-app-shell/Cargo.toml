@@ -61,3 +61,9 @@ web-sys = { version = "0.3", features = [
 # The test window and `debug_bounds`, for the layout tests of the floating
 # layers (a modal's scrim has to cover the window wherever it is mounted).
 gpui = { version = "0.3.0", features = ["test-support"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+
+# Waits out a network call's future on the worker thread `off_thread_async`
+# gives it. The browser build awaits the same future on the page instead.
+pollster = "0.4"

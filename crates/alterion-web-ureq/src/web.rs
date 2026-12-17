@@ -89,11 +89,12 @@ impl HeaderMap {
 pub struct Config {
     http_status_as_error: bool,
     https_only: bool,
+    timeout: Option<Duration>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { http_status_as_error: true, https_only: false }
+        Config { http_status_as_error: true, https_only: false, timeout: None }
     }
 }
 
@@ -115,10 +116,12 @@ impl AgentConfigBuilder {
         self.0.http_status_as_error = on;
         self
     }
-    pub fn timeout_connect(self, _: Option<Duration>) -> Self {
+    pub fn timeout_connect(mut self, timeout: Option<Duration>) -> Self {
+        self.0.timeout = self.0.timeout.or(timeout);
         self
     }
-    pub fn timeout_global(self, _: Option<Duration>) -> Self {
+    pub fn timeout_global(mut self, timeout: Option<Duration>) -> Self {
+        self.0.timeout = timeout;
         self
     }
     pub fn build(self) -> Config {
@@ -205,6 +208,71 @@ impl<B> RequestBuilder<B> {
         }
         Ok(response)
     }
+
+    async fn fetch(self, body: Option<Vec<u8>>) -> Result<Response, Error> {
+        if self.config.https_only && !self.url.starts_with("https://") {
+            return Err(Error::BadUri(self.url));
+        }
+        let timeout = self.config.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let response = fetch(self.method, &self.url, &self.headers, body, timeout).await?;
+        if self.config.http_status_as_error && response.status.0 >= 400 {
+            return Err(Error::StatusCode(response.status.0));
+        }
+        Ok(response)
+    }
+}
+
+/// How long a fetch may take when its caller set no deadline of its own.
+///
+/// ureq waits for ever by default. A browser tab that waits for ever looks
+/// broken, so the web build gives up after two minutes.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The calls that wait without holding the page still.
+///
+/// On the desktop these are the blocking calls, run where they stand (the
+/// caller is already on a worker thread). In the browser they go through
+/// `fetch`, and the deadline set with `timeout_global` is kept by aborting it.
+#[allow(async_fn_in_trait)]
+pub trait CallAsync {
+    async fn call_async(self) -> Result<Response, Error>;
+}
+
+/// The same, for the requests that carry a body.
+#[allow(async_fn_in_trait)]
+pub trait SendAsync {
+    async fn send_async(self, body: Vec<u8>) -> Result<Response, Error>;
+    async fn send_empty_async(self) -> Result<Response, Error>;
+    async fn send_form_async(self, fields: Vec<(String, String)>) -> Result<Response, Error>;
+}
+
+impl CallAsync for RequestBuilder<WithoutBody> {
+    async fn call_async(self) -> Result<Response, Error> {
+        self.fetch(None).await
+    }
+}
+
+impl SendAsync for RequestBuilder<WithBody> {
+    async fn send_async(self, body: Vec<u8>) -> Result<Response, Error> {
+        self.fetch(Some(body)).await
+    }
+    async fn send_empty_async(self) -> Result<Response, Error> {
+        self.fetch(None).await
+    }
+    async fn send_form_async(self, fields: Vec<(String, String)>) -> Result<Response, Error> {
+        let body = form_body(fields.iter().map(|(key, value)| (key.as_str(), value.as_str())));
+        self.header("Content-Type", "application/x-www-form-urlencoded")
+            .fetch(Some(body.into_bytes()))
+            .await
+    }
+}
+
+fn form_body<'a>(fields: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    fields
+        .into_iter()
+        .map(|(key, value)| format!("{}={}", form_encode(key), form_encode(value)))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 impl RequestBuilder<WithoutBody> {
@@ -223,11 +291,7 @@ impl RequestBuilder<WithBody> {
     }
 
     pub fn send_form<'a>(self, fields: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Response, Error> {
-        let body = fields
-            .into_iter()
-            .map(|(key, value)| format!("{}={}", form_encode(key), form_encode(value)))
-            .collect::<Vec<_>>()
-            .join("&");
+        let body = form_body(fields);
         self.header("Content-Type", "application/x-www-form-urlencoded")
             .run(Some(body.into_bytes()))
     }
@@ -241,10 +305,12 @@ impl<B> RequestConfig<B> {
         self.0.config.http_status_as_error = on;
         self
     }
-    pub fn timeout_global(self, _: Option<Duration>) -> Self {
+    pub fn timeout_global(mut self, timeout: Option<Duration>) -> Self {
+        self.0.config.timeout = timeout;
         self
     }
-    pub fn timeout_connect(self, _: Option<Duration>) -> Self {
+    pub fn timeout_connect(mut self, timeout: Option<Duration>) -> Self {
+        self.0.config.timeout = self.0.config.timeout.or(timeout);
         self
     }
     pub fn max_redirects(self, _: u32) -> Self {
@@ -379,3 +445,79 @@ fn transport(
     Ok(Response { status: StatusCode(status), headers: HeaderMap(headers), body: Body(bytes) })
 }
 
+
+/// One request through `fetch`, read whole, abandoned when `timeout` passes.
+async fn fetch(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<Response, Error> {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen_futures::JsFuture;
+
+    let failed = |why: wasm_bindgen::JsValue| Error::Other(format!("{why:?}"));
+    let window = web_sys::window().ok_or_else(|| Error::Other("no window".into()))?;
+
+    let init = web_sys::RequestInit::new();
+    init.set_method(method);
+    let sent_headers = web_sys::Headers::new().map_err(failed)?;
+    for (name, value) in headers {
+        // The browser owns a few headers (Host, Content-Length) and refuses
+        // them; the request goes on without.
+        let _ = sent_headers.append(name, value);
+    }
+    init.set_headers(&sent_headers);
+    if let Some(bytes) = &body {
+        init.set_body(&js_sys::Uint8Array::from(bytes.as_slice()));
+    }
+
+    let controller = web_sys::AbortController::new().map_err(failed)?;
+    init.set_signal(Some(&controller.signal()));
+    let expired = Rc::new(Cell::new(false));
+    let on_expiry = {
+        let expired = expired.clone();
+        let controller = controller.clone();
+        Closure::once(move || {
+            expired.set(true);
+            controller.abort();
+        })
+    };
+    let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(on_expiry.as_ref().unchecked_ref(), millis)
+        .map_err(failed)?;
+
+    let outcome = async {
+        let lost = |_| {
+            if expired.get() { Error::Timeout(Timeout::Global) } else { Error::ConnectionFailed }
+        };
+        let answer: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(url, &init))
+            .await
+            .map_err(lost)?
+            .unchecked_into();
+        let status = answer.status();
+        let mut received = Vec::new();
+        if let Ok(Some(entries)) = js_sys::try_iter(&answer.headers()) {
+            for entry in entries.flatten() {
+                let pair: js_sys::Array = entry.unchecked_into();
+                let name = pair.get(0).as_string().unwrap_or_default();
+                let value = pair.get(1).as_string().unwrap_or_default();
+                received.push((name.to_ascii_lowercase(), HeaderValue(value)));
+            }
+        }
+        let buffer = JsFuture::from(answer.array_buffer().map_err(failed)?).await.map_err(lost)?;
+        let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+        Ok(Response { status: StatusCode(status), headers: HeaderMap(received), body: Body(bytes) })
+    }
+    .await;
+
+    window.clear_timeout_with_handle(timer);
+    drop(on_expiry);
+    outcome
+}

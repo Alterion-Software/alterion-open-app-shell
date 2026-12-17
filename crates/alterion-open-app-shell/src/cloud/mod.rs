@@ -42,7 +42,7 @@ use chrono::{DateTime, Utc};
 pub use oauth::Endpoints;
 pub use tokens::Stored;
 
-pub use crate::background::off_thread;
+pub use crate::background::{off_thread, off_thread_async};
 
 /// Whoever signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
