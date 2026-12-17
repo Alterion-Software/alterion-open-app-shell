@@ -3460,6 +3460,17 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // How far this box can move, worked out as clamp_scroll_position does,
+            // so a wheel turn it cannot use is left for the box around it.
+            let rem_size = window.rem_size();
+            let padding = style
+                .padding
+                .to_pixels(hitbox.bounds.size.into(), rem_size)
+                .map(|edge| window.pixel_snap(*edge));
+            let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
+            let scroll_max = Point::from(self.content_size + padding_size - hitbox.bounds.size)
+                .map(|p| (p * 100.0).round() / 100.0)
+                .max(&Default::default());
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3500,10 +3511,16 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
+                    scroll_offset.y = (scroll_offset.y + delta_y).clamp(-scroll_max.y, px(0.));
+                    scroll_offset.x = (scroll_offset.x + delta_x).clamp(-scroll_max.x, px(0.));
+                    // Bubbling runs from the innermost box out. The first one
+                    // that moves takes the wheel; one already at its end (or
+                    // with nothing to scroll) passes it on, the way a browser
+                    // chains a scroll, instead of every box under the pointer
+                    // moving together.
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
+                        cx.stop_propagation();
                     }
                 }
             });
