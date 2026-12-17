@@ -148,6 +148,9 @@ pub enum SignInError {
     /// Nothing opened the browser. Carries the address, so it can be opened by
     /// hand rather than the sign in being simply impossible.
     NoBrowser(String),
+    /// Signing in in a popup, in the browser build, did not finish: blocked,
+    /// closed, or not finished in time.
+    InPopup(String),
     /// The browser never came back.
     Abandoned,
     /// The server said no, in the words of RFC 6749.
@@ -198,6 +201,7 @@ impl std::fmt::Display for SignInError {
                 "The browser could not be opened. Paste this address into a browser to finish \
                  signing in:\n\n{url}"
             ),
+            SignInError::InPopup(why) => write!(f, "Signing in did not finish: {why}."),
             SignInError::Abandoned => write!(
                 f,
                 "Sign in was not finished in time and has been stopped. \
@@ -538,6 +542,58 @@ pub fn sign_in(issuer: &str, client_id: &str) -> Result<Session, SignInError> {
     let _ = tokens::save_session(&session.stored());
 
     Ok(session)
+}
+
+/// Sign in without holding the caller still.
+///
+/// On the desktop this is [`sign_in`], blocking on the worker thread
+/// `off_thread_async` gives it. In the browser there is no loopback socket to
+/// listen on, so the provider redirects a popup to `oauth-callback.html` on
+/// the page's own origin, which posts the answer back. The proof key, the
+/// state check and the token exchange are the same as on the desktop; the
+/// redirect URI is the only difference, and the provider must have it
+/// registered for this client. Must be started from a click, so the browser
+/// lets the popup open.
+pub async fn sign_in_async(issuer: String, client_id: String) -> Result<Session, SignInError> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        sign_in(&issuer, &client_id)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        // First, before anything is awaited, while the click still counts.
+        let window = crate::web::SignInWindow::open().map_err(SignInError::InPopup)?;
+        device::components().map_err(|absent| SignInError::NoDeviceIdentity(absent.to_string()))?;
+
+        let endpoints = oauth::waiting::discover(&issuer).await?;
+        let key = oauth::proof_key()?;
+        let state = oauth::fresh_state()?;
+        let redirect_uri = crate::web::sign_in_redirect_uri().map_err(SignInError::InPopup)?;
+        let url = oauth::authorize_url(&endpoints, &client_id, &redirect_uri, &state, &key.challenge);
+
+        let query = window
+            .answer(&url, oauth::callback_timeout())
+            .await
+            .map_err(SignInError::InPopup)?;
+        let callback = oauth::parse_callback(&format!("GET /callback{query} HTTP/1.1"));
+        let code = code_from(callback, &state)?;
+
+        let tokens =
+            oauth::waiting::exchange_code(&endpoints, &client_id, &code, &redirect_uri, &key.verifier).await?;
+        let claims = oauth::waiting::userinfo(&endpoints, &tokens.access_token).await?;
+        let mut session = Session {
+            issuer: endpoints.issuer.clone(),
+            client_id,
+            account: account_from(&claims),
+            endpoints: Some(endpoints),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            expires_at: Utc::now(),
+        };
+        session.take(tokens);
+        let _ = tokens::save_session(&session.stored());
+        Ok(session)
+    }
 }
 
 /// Make sense of what the browser came back with.

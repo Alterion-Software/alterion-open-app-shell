@@ -1153,3 +1153,114 @@ mod tests {
         assert!(url.contains("?tenant=acme&response_type=code"), "got {url}");
     }
 }
+
+// ------------------------------------------------- the same, without blocking
+//
+// The browser build signs in from the page, where a blocking request would
+// hold the interface still. These are discover, exchange_code and userinfo
+// through `fetch`, reading the answers exactly as the blocking ones do.
+
+#[cfg(target_family = "wasm")]
+pub mod waiting {
+    use std::time::Duration;
+
+    use ureq::{CallAsync as _, SendAsync as _};
+
+    use super::*;
+
+    pub async fn discover(issuer: &str) -> Result<Endpoints, SignInError> {
+        let issuer = issuer.trim().trim_end_matches('/');
+        let refused = |why: String| SignInError::NoDiscovery { issuer: issuer.to_string(), why };
+        if issuer.is_empty() {
+            return Err(refused("no server address is set".into()));
+        }
+        if !transport_is_safe(issuer) {
+            return Err(refused("the address is not an encrypted one".into()));
+        }
+        let body = ureq::get(discovery_url(issuer))
+            .config()
+            .timeout_global(Some(Duration::from_secs(REQUEST_TIMEOUT_SECONDS)))
+            .build()
+            .call_async()
+            .await
+            .map_err(|error| refused(crate::net::describe(&error)))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|_| refused("the reply from the server did not finish arriving".into()))?;
+        parse_discovery(issuer, &body)
+    }
+
+    pub async fn exchange_code(
+        endpoints: &Endpoints,
+        client_id: &str,
+        code: &str,
+        redirect_uri: &str,
+        verifier: &str,
+    ) -> Result<Tokens, SignInError> {
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id),
+            ("code_verifier", verifier),
+        ]
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+
+        let mut request = ureq::post(&endpoints.token);
+        if let Some(fingerprint) = fingerprint() {
+            request = request.header(FINGERPRINT_HEADER, fingerprint);
+        }
+        let mut response = request
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(REQUEST_TIMEOUT_SECONDS)))
+            .build()
+            .send_form_async(fields)
+            .await
+            .map_err(|error| SignInError::NoTokens(crate::net::describe(&error)))?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|_| SignInError::NoTokens("the reply did not finish arriving".into()))?;
+        if status == 400 || status == 401 {
+            return Err(SignInError::CodeRefused);
+        }
+        if !(200..300).contains(&status) {
+            return Err(SignInError::NoTokens(format!("the server answered with status {status}")));
+        }
+        let tokens: Tokens = serde_json::from_str(&body)
+            .map_err(|_| SignInError::NoTokens("the server's reply made no sense".into()))?;
+        if tokens.access_token.is_empty() {
+            return Err(SignInError::NoTokens("the server sent an empty token".into()));
+        }
+        Ok(tokens)
+    }
+
+    pub async fn userinfo(endpoints: &Endpoints, access_token: &str) -> Result<Claims, SignInError> {
+        let mut request = ureq::get(&endpoints.userinfo)
+            .header("Authorization", format!("Bearer {access_token}"));
+        if let Some(fingerprint) = fingerprint() {
+            request = request.header(FINGERPRINT_HEADER, fingerprint);
+        }
+        let body = request
+            .config()
+            .timeout_global(Some(Duration::from_secs(REQUEST_TIMEOUT_SECONDS)))
+            .build()
+            .call_async()
+            .await
+            .map_err(|error| SignInError::NoAccount(crate::net::describe(&error)))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|_| SignInError::NoAccount("the reply did not finish arriving".into()))?;
+        let claims: Claims = serde_json::from_str(&body).map_err(|_| {
+            SignInError::NoAccount("the server described the account in a way this build does not understand".into())
+        })?;
+        if claims.sub.is_empty() {
+            return Err(SignInError::NoAccount("the server named no account for that token".into()));
+        }
+        Ok(claims)
+    }
+}

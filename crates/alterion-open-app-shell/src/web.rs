@@ -86,6 +86,44 @@ export function print_pdf(bytes) {
   };
   document.body.appendChild(frame);
 }
+// Open a sign in popup now, while the click that asked for it still counts
+// as one, and hand back a handle to send it on its way once the address is
+// known. null when the browser blocked it.
+export function open_sign_in_window() {
+  const width = 520, height = 680;
+  const left = Math.max(0, (screen.width - width) / 2);
+  const top = Math.max(0, (screen.height - height) / 2);
+  return window.open("about:blank", "alterion-sign-in",
+    `popup,width=${width},height=${height},left=${left},top=${top}`);
+}
+// Send the popup to the provider and wait for oauth-callback.html, on this
+// page's own origin, to post back what the provider redirected it with.
+// Resolves with the query string, or rejects with why it did not arrive.
+export function await_sign_in(popup, url, timeoutMillis) {
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const finish = (settle, value) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("message", heard);
+      clearInterval(watch);
+      clearTimeout(expiry);
+      try { popup.close(); } catch (error) {}
+      settle(value);
+    };
+    const heard = (event) => {
+      if (event.origin !== location.origin || event.source !== popup) return;
+      if (!event.data || typeof event.data.alterionSignIn !== "string") return;
+      finish(resolve, event.data.alterionSignIn);
+    };
+    window.addEventListener("message", heard);
+    const watch = setInterval(() => {
+      if (popup.closed) finish(reject, "the sign in window was closed before it finished");
+    }, 500);
+    const expiry = setTimeout(() => finish(reject, "nobody finished signing in in time"), timeoutMillis);
+    popup.location.href = url;
+  });
+}
 export function open_blob(bytes, mime) {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   window.open(url, "_blank");
@@ -98,6 +136,44 @@ extern "C" {
     fn open_blob(bytes: &[u8], mime: &str);
     #[wasm_bindgen(js_name = print_pdf)]
     fn print_pdf_js(bytes: &[u8]);
+    fn open_sign_in_window() -> JsValue;
+    fn await_sign_in(popup: &JsValue, url: &str, timeout_millis: f64) -> js_sys::Promise;
+}
+
+/// The address a sign in in the browser is redirected back to: the
+/// `oauth-callback.html` beside the page the application was loaded from.
+/// This is the redirect URI the identity provider has to have registered.
+pub fn sign_in_redirect_uri() -> Result<String, String> {
+    let location = web_sys::window().ok_or("no window")?.location();
+    let page = location.href().map_err(|_| "the page has no address")?;
+    let url = web_sys::Url::new_with_base("oauth-callback.html", &page)
+        .map_err(|_| "the page's address cannot be resolved against")?;
+    Ok(url.href())
+}
+
+/// A sign in window, opened at once so the browser counts it as the person's
+/// own doing.
+pub struct SignInWindow(JsValue);
+
+impl SignInWindow {
+    /// Open it, or say the browser would not.
+    pub fn open() -> Result<SignInWindow, String> {
+        let popup = open_sign_in_window();
+        if popup.is_null() || popup.is_undefined() {
+            return Err("the browser blocked the sign in window: allow pop ups for this page".into());
+        }
+        Ok(SignInWindow(popup))
+    }
+
+    /// Send it to `url` and wait for the provider's answer, as the query
+    /// string the callback page was opened with.
+    pub async fn answer(self, url: &str, timeout: std::time::Duration) -> Result<String, String> {
+        let promise = await_sign_in(&self.0, url, timeout.as_millis() as f64);
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map(|query| query.as_string().unwrap_or_default())
+            .map_err(|why| why.as_string().unwrap_or_else(|| "the sign in did not finish".into()))
+    }
 }
 
 /// Print a PDF through the browser's print dialog.

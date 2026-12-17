@@ -375,7 +375,50 @@ fn collect() -> Result<DeviceComponents, NoAnchor> {
 
 // ------------------------------------------------------------------- other
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+// ------------------------------------------------------------- a browser
+
+/// A browser has no machine identifier a page may read. What it does have is
+/// storage that lasts as long as the browser profile, so the anchor is made
+/// once, at random, and kept there: the same browser is the same device, and
+/// a cleared profile or another browser is a new one, which is what signing
+/// in from it is. A profile that cannot keep it (private browsing with
+/// storage off) has no anchor, and signing in stops, as it would anywhere.
+#[cfg(target_family = "wasm")]
+fn collect() -> Result<DeviceComponents, NoAnchor> {
+    const KEY: &str = "alterion/device-anchor";
+    let anchor = match crate::web::storage_get(KEY).filter(|anchor| anchor.len() == 32) {
+        Some(anchor) => anchor,
+        None => {
+            let made = crate::cloud::tokens::random_bytes(16)
+                .map(|bytes| crate::cloud::tokens::to_hex(&bytes))
+                .ok_or_else(|| NoAnchor { looked_at: vec!["the browser's random source".into()] })?;
+            crate::web::storage_set(KEY, &made);
+            if crate::web::storage_get(KEY).as_deref() != Some(made.as_str()) {
+                return Err(NoAnchor { looked_at: vec!["this browser's local storage".into()] });
+            }
+            made
+        }
+    };
+    let navigator = web_sys::window().map(|window| window.navigator());
+    Ok(DeviceComponents {
+        anchor,
+        webgl: String::new(),
+        platform: format!(
+            "web|{}",
+            navigator.as_ref().and_then(|n| n.platform().ok()).unwrap_or_default()
+        ),
+        cpu: String::new(),
+        screen: navigator.and_then(|n| n.user_agent().ok()).unwrap_or_default(),
+        pixel_ratio: String::new(),
+    })
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
 fn collect() -> Result<DeviceComponents, NoAnchor> {
     // No known way to identify the machine, and inventing one would be worse
     // than saying so: a value made up per run makes every start look like a new
