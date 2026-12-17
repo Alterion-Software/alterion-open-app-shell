@@ -155,6 +155,7 @@ pub fn fingerprint_hex() -> Result<String, &'static NoAnchor> {
 }
 
 /// Trim a value read from a file or a command, and treat whitespace as absent.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn tidy(value: &str) -> Option<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -176,6 +177,7 @@ fn read_file(path: &str) -> Option<String> {
 
 /// Run a command and take its output, if it runs at all.
 #[cfg(not(target_os = "linux"))]
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn run(program: &str, arguments: &[&str]) -> Option<String> {
     use crate::quiet::Quiet;
     let output = std::process::Command::new(program).quiet()
@@ -191,11 +193,13 @@ fn run(program: &str, arguments: &[&str]) -> Option<String> {
 
 /// The operating system and the instruction set, which no machine changes
 /// without becoming a different one.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn platform() -> String {
     format!("{}|{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// The host name, which is in the drifting tier because people rename machines.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn host_name() -> String {
     std::env::var("HOSTNAME")
         .ok()

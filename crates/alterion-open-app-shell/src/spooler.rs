@@ -16,7 +16,9 @@
 //! are not installed.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
 use std::process::Command;
+#[cfg(not(target_family = "wasm"))]
 use crate::quiet::Quiet;
 
 /// A print queue, as CUPS reports it.
@@ -63,11 +65,23 @@ impl NoPrinters {
 ///
 /// The distinction between "no tools", "not running" and "none set up" is kept
 /// because only one of them means the user has nothing to do.
+/// The one printer a browser page has.
+#[cfg(target_family = "wasm")]
+pub const BROWSER_PRINTER: &str = "Browser";
+
 pub fn printers() -> Result<Vec<Printer>, NoPrinters> {
+    // A page cannot see the machine's printers. It has one way to print: the
+    // browser's own print dialog, which lists them all.
+    #[cfg(target_family = "wasm")]
+    return Ok(vec![Printer {
+        name: BROWSER_PRINTER.into(),
+        status: "The browser's print dialog".into(),
+        default: true,
+    }]);
     #[cfg(target_os = "windows")]
     return printers_windows();
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_family = "wasm")))]
     printers_cups()
 }
 
@@ -116,7 +130,7 @@ fn printers_windows() -> Result<Vec<Printer>, NoPrinters> {
     Ok(found)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_family = "wasm")))]
 fn printers_cups() -> Result<Vec<Printer>, NoPrinters> {
     let listing = Command::new("lpstat").quiet().arg("-p").arg("-d").output();
 
@@ -171,6 +185,7 @@ fn printers_cups() -> Result<Vec<Printer>, NoPrinters> {
 }
 
 /// Turn a CUPS status line into something worth showing.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn tidy_status(raw: &str) -> String {
     let text = raw.trim().trim_start_matches("is ").trim_end_matches('.');
     let text = text.split(". ").next().unwrap_or(text);
@@ -187,10 +202,16 @@ fn tidy_status(raw: &str) -> String {
 /// nothing is left behind on disk and there is no window in which a half
 /// written file could be picked up.
 pub fn spool(printer: &str, title: &str, document: &[u8], copies: u16) -> Result<String, String> {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (printer, title, copies);
+        crate::web::print_pdf(document)?;
+        return Ok("Sent to the browser's print dialog".into());
+    }
     #[cfg(target_os = "windows")]
     return spool_windows(printer, title, document, copies);
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_family = "wasm")))]
     spool_cups(printer, title, document, copies)
 }
 
@@ -249,7 +270,7 @@ fn spool_windows(
     Ok(format!("Sent to {printer}"))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_family = "wasm")))]
 fn spool_cups(
     printer: &str,
     title: &str,

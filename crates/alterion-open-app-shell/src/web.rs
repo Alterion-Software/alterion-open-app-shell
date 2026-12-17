@@ -74,6 +74,18 @@ export function pick_file(accept) {
     input.click();
   });
 }
+export function print_pdf(bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+  frame.src = url;
+  frame.onload = () => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+    catch (error) { window.open(url, "_blank"); }
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 120000);
+  };
+  document.body.appendChild(frame);
+}
 export function open_blob(bytes, mime) {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   window.open(url, "_blank");
@@ -84,6 +96,14 @@ extern "C" {
     #[wasm_bindgen(js_name = pick_file)]
     fn pick_file_js(accept: &str) -> js_sys::Promise;
     fn open_blob(bytes: &[u8], mime: &str);
+    #[wasm_bindgen(js_name = print_pdf)]
+    fn print_pdf_js(bytes: &[u8]);
+}
+
+/// Print a PDF through the browser's print dialog.
+pub fn print_pdf(bytes: &[u8]) -> Result<(), String> {
+    print_pdf_js(bytes);
+    Ok(())
 }
 
 /// Ask the person for a file from their computer. Must be called while a
