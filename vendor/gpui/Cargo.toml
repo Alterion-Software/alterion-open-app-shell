@@ -366,24 +366,34 @@ version = "2.3.0"
 features = ["compiled_data"]
 default-features = false
 
+# Alterion: the formats gpui decodes itself (gif and webp are named in
+# platform.rs) and the common ones, everywhere. The rest are desktop only,
+# below: in the browser build each codec is download size, and rayon has no
+# threads to run on there.
 [dependencies.image]
 version = "0.25.1"
 features = [
     "bmp",
-    "dds",
-    "exr",
-    "ff",
     "gif",
-    "hdr",
     "ico",
     "jpeg",
     "png",
+    "webp",
+]
+default-features = false
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.image]
+version = "0.25.1"
+features = [
+    "dds",
+    "exr",
+    "ff",
+    "hdr",
     "pnm",
     "qoi",
     "rayon",
     "tga",
     "tiff",
-    "webp",
 ]
 default-features = false
 
