@@ -806,6 +806,8 @@ impl<V: RibbonView> Kit<V> {
     ) -> AnyElement {
         let on = self.finish(on);
         let host = self.host.clone();
+        #[cfg(target_family = "wasm")]
+        probe::record(id, caption, enabled, &host, &on);
         let caption = SharedString::from(caption.to_string());
         large_shell(id, &self.c)
             .tooltip(Tooltip::text(caption.clone()))
@@ -827,6 +829,8 @@ impl<V: RibbonView> Kit<V> {
     ) -> AnyElement {
         let on = self.finish(on);
         let host = self.host.clone();
+        #[cfg(target_family = "wasm")]
+        probe::record(id, caption, enabled, &host, &on);
         let caption = SharedString::from(caption.to_string());
         small_shell(id, &self.c)
             .tooltip(Tooltip::text(caption.clone()))
@@ -864,6 +868,8 @@ impl<V: RibbonView> Kit<V> {
         let c = self.c;
         let on = self.finish(on);
         let host = self.host.clone();
+        #[cfg(target_family = "wasm")]
+        probe::record(id, tip, true, &host, &on);
         let glyph = crate::icons::icon(glyph, 15.0, cx);
         let button = div()
             .id(id)
@@ -904,6 +910,8 @@ impl<V: RibbonView> Kit<V> {
         let c = self.c;
         let on = self.finish(on);
         let host = self.host.clone();
+        #[cfg(target_family = "wasm")]
+        probe::record(id, label, true, &host, &on);
         div()
             .id(id)
             .flex()
@@ -948,6 +956,8 @@ impl<V: RibbonView> Kit<V> {
         let Fit { large, enabled } = fit;
         let c = self.c;
         let caption = caption.into();
+        #[cfg(target_family = "wasm")]
+        let probe_caption = caption.clone();
         let key = SharedString::from(id);
         let was_open = self.open.as_ref() == Some(&key);
         let ribbon = self.ribbon.clone();
@@ -992,8 +1002,20 @@ impl<V: RibbonView> Kit<V> {
             shell.opacity(0.32)
         };
 
+        let pick: Pick<V::Host> = Rc::new(on_pick);
+        #[cfg(target_family = "wasm")]
+        for option in options.iter().filter(|option| !is_separator(option)) {
+            let (pick, value) = (pick.clone(), option.value.clone());
+            let on: Command<V::Host> = Rc::new(move |host, window, cx| pick(host, &value, window, cx));
+            probe::record(
+                format!("{id}:{}", option.value),
+                &format!("{} > {}", probe_caption, option.label),
+                enabled,
+                &self.host,
+                &self.finish(move |host, window, cx| on(host, window, cx)),
+            );
+        }
         let menu = was_open.then(|| {
-            let pick: Pick<V::Host> = Rc::new(on_pick);
             let finish = self.finish(|_, _, _| {});
             let items = options
                 .iter()
@@ -1118,3 +1140,52 @@ pub fn row(children: Vec<AnyElement>) -> AnyElement {
     div().flex().items_center().gap(px(2.0)).children(children).into_any_element()
 }
 
+
+/// The ribbon's commands as last drawn, for the browser build's tests: they
+/// list what the visible tab offers and run one by id, as a click would,
+/// without knowing where on the canvas it was drawn.
+#[cfg(target_family = "wasm")]
+pub mod probe {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{App, Window};
+
+    type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<(String, String, bool, Run)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record<H: Clone + 'static>(
+        id: impl Into<String>,
+        caption: &str,
+        enabled: bool,
+        host: &H,
+        on: &super::Command<H>,
+    ) {
+        let id = id.into();
+        let (host, on) = (host.clone(), on.clone());
+        let run: Run = Rc::new(move |window, cx| on(&host, window, cx));
+        SEEN.with(|seen| {
+            let mut seen = seen.borrow_mut();
+            seen.retain(|(seen_id, ..)| *seen_id != id);
+            seen.push((id, caption.to_string(), enabled, run));
+        });
+    }
+
+    /// Forget what was drawn, before switching tabs.
+    pub fn clear() {
+        SEEN.with(|seen| seen.borrow_mut().clear());
+    }
+
+    /// Every command drawn since the last clear: id, caption, enabled.
+    pub fn commands() -> Vec<(String, String, bool)> {
+        SEEN.with(|seen| seen.borrow().iter().map(|(id, caption, enabled, _)| (id.clone(), caption.clone(), *enabled)).collect())
+    }
+
+    /// The command with this id, to run as a click would.
+    pub fn find(id: &str) -> Option<Run> {
+        SEEN.with(|seen| seen.borrow().iter().find(|(seen_id, ..)| *seen_id == id).map(|(.., run)| run.clone()))
+    }
+}
